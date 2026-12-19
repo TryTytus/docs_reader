@@ -7,7 +7,8 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.endsWith('.json') && id.includes('/data/')) return 'indexes'
+          if (id.endsWith('.json') && id.includes('/data/'))
+            return id.split('/').at(-1).replace('.json', '-index')
           if (id.includes('/node_modules/react-dom/') || id.includes('/node_modules/react/'))
             return 'react'
         },

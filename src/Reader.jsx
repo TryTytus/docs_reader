@@ -1,6 +1,14 @@
 import React, { useEffect, useState } from 'react'
 import { Loader } from '@mantine/core'
 import {
+  formatProgress,
+  attachTopics,
+  indexTree,
+  studyTopics,
+  topicKey,
+  topicProgress,
+} from '../desktop/tree.js'
+import {
   ArrowLeft,
   ArrowRight,
   Check,
@@ -59,10 +67,16 @@ export function Reader({
   const [useAI, generate] = useState(false)
   const [summary, summarize] = useState(false)
   const demo = sample && !useAI
-  const key = topic.url + '|' + (demo ? 'sample' : s.limit) + '|' + (doc.revision || 0)
+  const progressKey = topicKey(doc, topic.url)
+  const legacyKey = topic.url + '|' + (demo ? 'sample' : s.limit) + '|' + (doc.revision || 0)
+  const key = doc.id === 'python-library' ? doc.url + '|' + legacyKey : legacyKey
   const [part, pos] = s.positions[key] || [0, 0]
-  const topics = doc.chapters.flatMap((c) => c.topics)
-  const next = topics[topics.indexOf(topic) + 1]
+  const entries = indexTree(doc, s.hidden).entries
+  const topics = entries
+    .filter((entry) => entry.node.url && (!entry.hidden || s.showHidden[doc.url]))
+    .map((entry) => entry.node)
+  const currentIndex = entries.findIndex((entry) => entry.node.url === topic.url)
+  const next = entries.slice(currentIndex + 1).find((entry) => entry.node.url && !entry.hidden)?.node
   function move(p, i, finish = false) {
     patch((prev) => {
       const changes = { positions: { ...prev.positions, [key]: [p, i] } }
@@ -72,7 +86,14 @@ export function Reader({
           ...prev.days,
           [day]: { ...prev.days[day], [key + '|' + part + '|' + index]: true },
         }
-        if (last) changes.done = { ...prev.done, [topic.url]: true }
+        if (last) changes.done = { ...prev.done, [progressKey]: true }
+        else {
+          const fraction = (part + (index + 1) / result.cards.length) / result.total
+          changes.progress = {
+            ...prev.progress,
+            [progressKey]: Math.max(prev.progress[progressKey] || 0, fraction * 100),
+          }
+        }
       }
       return changes
     })
@@ -92,23 +113,22 @@ export function Reader({
       .then((data) => {
         if (ignore) return
         if (data?.children) {
-          // Some PHP reference entries are themselves indexes of hundreds of functions.
-          const existing = new Set(topics.map((t) => t.url))
-          const extra = data.children.filter((t) => !existing.has(t.url))
-          if (extra.length) {
-            const updated = {
-              ...doc,
-              chapters: doc.chapters.map((c) => {
-                const at = c.topics.indexOf(topic)
-                if (at < 0) return c
-                return {
-                  ...c,
-                  topics: [...c.topics.slice(0, at + 1), ...extra, ...c.topics.slice(at + 1)],
-                }
-              }),
-            }
-            patch((prev) => ({ docs: prev.docs.map((d) => (d.url === doc.url ? updated : d)) }))
-          }
+          patch((prev) => ({
+            docs: prev.docs.map((document) => {
+              if (document.url !== doc.url || document.revision !== doc.revision) return document
+              const existing = new Set(studyTopics(document).map((node) => node.url))
+              function newTopics(nodes) {
+                return nodes.flatMap((node) => {
+                  if (existing.has(node.url)) return []
+                  existing.add(node.url)
+                  return [{ ...node, topics: newTopics(node.topics || []) }]
+                })
+              }
+              const extra = newTopics(data.children)
+              if (!extra.length) return document
+              return { ...document, chapters: attachTopics(document.chapters, topic.url, extra) }
+            }),
+          }))
         }
         set(data)
       })
@@ -128,7 +148,12 @@ export function Reader({
       <button className="return" onClick={back}>
         <ArrowLeft size={16} /> Ścieżka nauki
       </button>
-      <h2>{topic.title}</h2>
+      <div className="reader-title">
+        <h2>{topic.title}</h2>
+        <span className="fraction" aria-label="Postęp tematu">
+          {formatProgress(topicProgress(doc, s, topic.url))}
+        </span>
+      </div>
       <div className="tools">
         <button className={!original ? 'active' : ''} onClick={() => view(false)}>
           <Layers3 size={16} />
@@ -164,12 +189,15 @@ export function Reader({
           <button className="return" onClick={() => summarize(true)}>
             <Sparkles size={16} /> Przygotuj karty ze strony zbiorczej
           </button>
-          {result.children.map((child) => (
-            <button key={child.url} onClick={() => read(topics.find((t) => t.url === child.url))}>
-              {child.title}
-              <ArrowRight size={15} />
-            </button>
-          ))}
+          {result.children
+            .map((child) => topics.find((node) => node.url === child.url))
+            .filter(Boolean)
+            .map((child) => (
+              <button key={child.url} onClick={() => read(child)}>
+                {child.title}
+                <ArrowRight size={15} />
+              </button>
+            ))}
         </section>
       ) : result === null ? (
         <div className="gate">

@@ -7,6 +7,7 @@ import { secureURL, publicAddress } from '../desktop/download.js'
 import { extract, readIndex, presets, phpChildren, readTopic } from '../desktop/adapters.js'
 import { validate, splitText, library } from '../desktop/cards.js'
 import { Codex, executable } from '../desktop/codex.js'
+import { studyTopics, indexTree, topicKey, topicProgress } from '../desktop/tree.js'
 import { starter } from '../src/samples.js'
 
 async function temp(t) {
@@ -72,7 +73,7 @@ test('Indeksy startowe mają unikalne, bezpieczne adresy', async () => {
   for (const doc of presets) {
     const data = JSON.parse(await readFile('data/' + doc.id + '.json', 'utf8'))
     assert.equal(doc.url, data.url)
-    const urls = data.chapters.flatMap((c) => c.topics.map((t) => secureURL(t.url).href))
+    const urls = studyTopics(data).map((t) => secureURL(t.url).href)
     assert.ok(urls.length > 10)
     assert.equal(urls.length, new Set(urls).size)
     if (doc.id === 'postgresql') assert(urls.includes(doc.url + 'sql-select.html'))
@@ -164,4 +165,32 @@ test('Odpowiedź Codex trafia do właściwego wątku dopiero po zakończeniu tur
   }
   assert.deepEqual(await server.generate({ text: 'Test' }), starter['tutorial-install.html'])
   assert.equal(server.turns.size, 0)
+})
+test('Zagnieżdżony spis zachowuje kotwice i tekst wybranej sekcji', async () => {
+  const url = 'https://example.org/'
+  const doc = await readIndex({ id: 'custom', url }, undefined, async () => ({
+    url,
+    html: '<nav><ul><li><a href="guide.html">Guide</a><ul><li><a href="guide.html#start">Start</a><ol><li><a href="guide.html#example">Example</a></li></ol></li><li><a href="guide.html#more">More</a></li></ul></li></ul></nav>',
+  }))
+  const [guide, start, example, more] = studyTopics(doc)
+  assert.equal(guide.topics[0].topics[0], example)
+  assert.equal(guide.topics[1], more)
+  const html =
+    '<main><section><h1>Guide</h1><p>Overview</p><section id="start"><h2>Start</h2><p>Instructions</p><section id="example"><h3>Example</h3><p>Example body</p></section></section><section id="more"><h2>More</h2><p>More body</p></section></section></main>'
+  const get = async (value) => ({ html, url: value })
+  assert.equal(await readTopic(doc.id, start, get), 'Start\nInstructions')
+  assert.equal(await readTopic(doc.id, guide, get), 'Guide\nOverview')
+  assert.equal(await readTopic(doc.id, example, get), 'Example\nExample body')
+  const hidden = { [topicKey(doc, start.url)]: true }
+  assert.deepEqual(studyTopics(doc, hidden), [guide, more])
+  const entries = indexTree(doc, hidden).entries
+  assert.equal(entries.find((entry) => entry.node === example).hidden, true)
+})
+test('Osobne postępy obu dokumentacji Python z zachowaniem starszych zapisów', () => {
+  const python = presets.find((doc) => doc.id === 'python')
+  const reference = presets.find((doc) => doc.id === 'python-library')
+  const url = reference.url + 're.html#special-characters'
+  const state = { done: { [url]: true }, progress: { [topicKey(reference, url)]: 25 } }
+  assert.equal(topicProgress(python, state, url), 100)
+  assert.equal(topicProgress(reference, state, url), 25)
 })

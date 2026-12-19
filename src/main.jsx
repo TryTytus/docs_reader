@@ -23,6 +23,9 @@ import {
   ChevronsUpDown,
   Clock3,
   Ellipsis,
+  Eye,
+  EyeOff,
+  Minus,
   Flame,
   LibraryBig,
   ListFilter,
@@ -43,13 +46,22 @@ import '@fontsource-variable/jetbrains-mono'
 import './styles.css'
 import pg from '../data/postgresql.json'
 import py from '../data/python.json'
+import pyLibrary from '../data/python-library.json'
+import {
+  formatProgress,
+  indexTree,
+  studyTopics,
+  topicKey,
+  topicProgress,
+  topicValue,
+} from '../desktop/tree.js'
 import apache from '../data/apache.json'
 import php from '../data/php.json'
 import { Landscape } from './Landscape'
 import { Reader } from './Reader'
 import { starter } from './samples'
 
-const originals = [pg, py, apache, php]
+const originals = [pg, py, pyLibrary, apache, php]
 const api = window.reader
 const theme = createTheme({
   fontFamily: 'Inter Variable, sans-serif',
@@ -58,7 +70,6 @@ const theme = createTheme({
   primaryShade: 8,
 })
 const localDay = () => new Date().toLocaleDateString('sv-SE')
-const flat = (d) => d.chapters.flatMap((c) => c.topics)
 const count = (n, one, few, many) =>
   n + ' ' + (n === 1 ? one : n % 10 >= 2 && n % 10 <= 4 && ![12, 13, 14].includes(n % 100) ? few : many)
 const sample = (t) => (t.url.startsWith(pg.url) ? starter[t.url.slice(pg.url.length)] : null)
@@ -66,6 +77,10 @@ const initial = {
   docs: originals,
   active: pg.url,
   done: {},
+  progress: {},
+  hidden: {},
+  showHidden: {},
+  libraryVersion: 2,
   saved: {},
   history: [],
   positions: {},
@@ -76,12 +91,29 @@ const initial = {
 function restore() {
   const data = JSON.parse(localStorage.getItem('docpath') || 'null')
   if (!data) return initial
+  const docs = data.docs
+    .map((d) => {
+      const bundled = originals.find((o) => o.url === (typeof d === 'string' ? d : d.url))
+      if (typeof d === 'string') return bundled
+      if (data.libraryVersion || !bundled || d.id !== bundled.id) return d
+      const known = new Set(studyTopics(bundled).map((node) => node.url))
+      const extra = studyTopics(d).filter((node) => !known.has(node.url))
+      if (!extra.length && !d.revision) return bundled
+      const chapters = extra.length
+        ? [...bundled.chapters, { title: 'Wcześniej zapisane tematy', topics: extra }]
+        : bundled.chapters
+      return { ...bundled, revision: d.revision, chapters }
+    })
+    .filter(Boolean)
+  if (!data.libraryVersion && !docs.some((d) => d.url === pyLibrary.url)) {
+    const pythonIndex = docs.findIndex((d) => d.url === py.url)
+    docs.splice(pythonIndex < 0 ? docs.length : pythonIndex + 1, 0, pyLibrary)
+  }
   return {
     ...initial,
     ...data,
-    docs: data.docs
-      .map((d) => (typeof d === 'string' ? originals.find((o) => o.url === d) : d))
-      .filter(Boolean),
+    libraryVersion: initial.libraryVersion,
+    docs: docs.length ? docs : originals,
   }
 }
 function persist(s) {
@@ -94,7 +126,12 @@ function Logo({ doc, size = 21 }) {
   return doc.id === 'custom' ? (
     <BookOpen size={size} />
   ) : (
-    <img width={size} height={size} src={'./icons/' + doc.id + '.svg'} alt="" />
+    <img
+      width={size}
+      height={size}
+      src={'./icons/' + (doc.id === 'python-library' ? 'python' : doc.id) + '.svg'}
+      alt=""
+    />
   )
 }
 function Brand() {
@@ -123,22 +160,163 @@ function Mark({ active, label, toggle }) {
     </button>
   )
 }
+const statuses = ['Wszystkie stany', 'Do przeczytania', 'Ukończone']
+
+function resumeEntry(doc, state, entries) {
+  const available = entries.filter(({ node, hidden }) => node.url && !hidden)
+  const pending = available.filter(({ node }) => topicProgress(doc, state, node.url) < 100)
+  const recent = state.history.find(
+    ({ doc: url, url: topic }) => url === doc.url && pending.some(({ node }) => node.url === topic),
+  )
+  return pending.find(({ node }) => node.url === recent?.url) || pending[0] || available[0]
+}
+
+function expandTo(entry) {
+  const keys = []
+  for (let parent = entry?.parent; parent; parent = parent.parent) keys.push(parent.key)
+  return keys
+}
+
 function Roadmap({ doc, state, patch, read, toggleSaved, filter, setFilter, expanded, setExpanded }) {
-  const topics = flat(doc)
-  const done = topics.filter((t) => state.done[t.url]).length
-  const ratio = (done / topics.length) * 100
-  const active = state.history.find((x) => x.doc === doc.url && !state.done[x.url])
-  const next = topics.find((t) => t.url === active?.url) || topics.find((t) => !state.done[t.url])
-  const displayed = doc.chapters
-    .map((c, i) => ({
-      ...c,
-      i,
-      rows: c.topics.filter(
-        (t) => filter === 'Wszystkie' || (filter === 'Ukończone') === !!state.done[t.url],
-      ),
-    }))
-    .filter((c) => c.rows.length)
-  const open = displayed.some((c) => expanded.includes(c.i))
+  const { roots, entries } = indexTree(doc, state.hidden)
+  const showHidden = !!state.showHidden[doc.url]
+  const current = resumeEntry(doc, state, entries)
+  const totals = new Map()
+  function measure(entry) {
+    if (entry.hidden && !showHidden) return []
+    const own = entry.node.url ? [entry.node.url] : []
+    const urls = [...own, ...entry.children.flatMap(measure)]
+    totals.set(entry.key, {
+      urls,
+      value: urls.length
+        ? urls.reduce((sum, url) => sum + topicProgress(doc, state, url), 0) / urls.length
+        : 0,
+    })
+    return urls
+  }
+  const topics = roots.flatMap(measure)
+  const ratio = topics.length
+    ? topics.reduce((sum, url) => sum + topicProgress(doc, state, url), 0) / topics.length
+    : 0
+  function matching(entry) {
+    if (!totals.has(entry.key)) return false
+    const { value } = totals.get(entry.key)
+    if (filter === statuses[0]) return true
+    if (
+      entry.node.url &&
+      (filter === 'Ukończone') === (topicProgress(doc, state, entry.node.url) === 100)
+    )
+      return true
+    return (filter === 'Ukończone' && value === 100) || entry.children.some(matching)
+  }
+  const displayed = roots.filter(matching)
+  const branches = entries.filter((entry) => entry.children.length && matching(entry))
+  const open = branches.some((entry) => expanded.includes(entry.key))
+  function mark(urls, complete) {
+    patch((prev) => {
+      const done = { ...prev.done }
+      const progress = { ...prev.progress }
+      for (const url of urls) {
+        const key = topicKey(doc, url)
+        done[key] = complete
+        delete progress[key]
+      }
+      return { done, progress }
+    })
+  }
+  function toggle(entry) {
+    setExpanded((prev) =>
+      prev.includes(entry.key) ? prev.filter((key) => key !== entry.key) : [...prev, entry.key],
+    )
+  }
+  function render(entry, depth = 0) {
+    const { node, key, directlyHidden, hidden, children } = entry
+    const { urls, value } = totals.get(key)
+    const isOpen = expanded.includes(key)
+    const name = node.partGroup ? node.title.replace(/^([IVX]+)\. /, 'Część $1 · ') : node.title
+    const checked = value === 100
+    const label = directlyHidden ? 'Pokaż ' : 'Ukryj '
+    const visibility = (
+      <button
+        className="icon visibility"
+        title={label + name}
+        aria-label={label + name}
+        onClick={() => patch((prev) => ({ hidden: { ...prev.hidden, [key]: !directlyHidden } }))}
+      >
+        {directlyHidden ? <EyeOff size={16} /> : <Eye size={16} />}
+      </button>
+    )
+    const completion = (
+      <button
+        className={'check ' + (checked ? 'complete' : '')}
+        role="checkbox"
+        aria-label={'Ukończono ' + name}
+        aria-checked={checked ? true : value > 0 ? 'mixed' : false}
+        title={checked ? 'Cofnij ukończenie' : 'Oznacz jako ukończone'}
+        disabled={!urls.length}
+        onClick={() => mark(urls, !checked)}
+      >
+        {checked ? <Check size={14} /> : value > 0 ? <Minus size={13} /> : null}
+      </button>
+    )
+    if (children.length)
+      return (
+        <section key={key} className={'chapter tree-branch ' + (hidden ? 'is-hidden' : '')}>
+          <div className="chapter-head">
+            {completion}
+            <button className="chapter-toggle" aria-expanded={isOpen} onClick={() => toggle(entry)}>
+              <ChevronDown size={16} className={isOpen ? '' : 'closed-branch'} />
+              <strong>{name}</strong>
+            </button>
+            <span className="fraction" aria-label={'Ukończono ' + formatProgress(value)}>
+              {formatProgress(value)}
+            </span>
+            {node.url && (
+              <button
+                className="icon"
+                title={'Czytaj ' + name}
+                aria-label={'Czytaj ' + name}
+                onClick={() => read(node)}
+              >
+                <BookOpen size={16} />
+              </button>
+            )}
+            {visibility}
+          </div>
+          {isOpen && (
+            <div className="rows tree-children" data-deep={depth >= 6}>
+              {children.filter(matching).map((child) => render(child, depth + 1))}
+            </div>
+          )}
+        </section>
+      )
+    const saved = !!topicValue(doc, state.saved, node.url)
+    return (
+      <div
+        key={key}
+        className={
+          'topic tree-leaf ' +
+          (checked ? 'checked ' : '') +
+          (entry === current ? 'next ' : '') +
+          (hidden ? 'is-hidden' : '')
+        }
+      >
+        {completion}
+        <button className="topic-link" onClick={() => read(node)}>
+          {name}
+        </button>
+        <span className="fraction" aria-label={'Ukończono ' + formatProgress(value)}>
+          {formatProgress(value)}
+        </span>
+        <Mark
+          label={saved ? 'Usuń zakładkę' : 'Dodaj zakładkę'}
+          active={saved}
+          toggle={() => toggleSaved(node)}
+        />
+        {visibility}
+      </div>
+    )
+  }
   return (
     <>
       <section className="banner">
@@ -149,19 +327,19 @@ function Roadmap({ doc, state, patch, read, toggleSaved, filter, setFilter, expa
             <span>{doc.name}</span>
             {doc.version && <b>{doc.version}</b>}
           </h1>
-          <div className="meta">
-            {count(doc.chapters.length, 'rozdział', 'rozdziały', 'rozdziałów')}
-            <i />
-            {count(topics.length, 'temat', 'tematy', 'tematów')}
-          </div>
+          <div className="meta">{count(topics.length, 'temat', 'tematy', 'tematów')}</div>
           <div className="progress">
             <div>
               <div style={{ width: ratio + '%' }} />
             </div>
-            <b>{ratio.toLocaleString('pl', { maximumFractionDigits: 1 })}%</b>
+            <b>{formatProgress(ratio)}</b>
           </div>
-          <button className="primary" onClick={() => read(next || topics[0])}>
-            {!next ? 'Powtórz materiał' : active || done ? 'Kontynuuj naukę' : 'Rozpocznij naukę'}
+          <button className="primary" disabled={!current} onClick={() => read(current.node)}>
+            {current && topicProgress(doc, state, current.node.url) === 100
+              ? 'Powtórz materiał'
+              : ratio || state.history.some((item) => item.doc === doc.url)
+                ? 'Kontynuuj naukę'
+                : 'Rozpocznij naukę'}
             <ArrowRight size={18} />
           </button>
         </div>
@@ -173,115 +351,47 @@ function Roadmap({ doc, state, patch, read, toggleSaved, filter, setFilter, expa
           <Menu.Target>
             <button className="minor">
               <ListFilter size={16} />
-              {filter}
+              {showHidden ? 'Wszystkie' : 'Tylko widoczne'}
               <ChevronDown size={14} />
             </button>
           </Menu.Target>
           <Menu.Dropdown>
-            {['Wszystkie', 'Do przeczytania', 'Ukończone'].map((f) => (
+            <Menu.Label>Widoczność</Menu.Label>
+            {[false, true].map((value) => (
               <Menu.Item
-                key={f}
-                onClick={() => setFilter(f)}
-                rightSection={filter === f && <Check size={15} />}
+                key={String(value)}
+                rightSection={value === showHidden && <Check size={15} />}
+                onClick={() =>
+                  patch((prev) => ({ showHidden: { ...prev.showHidden, [doc.url]: value } }))
+                }
               >
-                {f}
+                {value ? 'Wszystkie' : 'Tylko widoczne'}
+              </Menu.Item>
+            ))}
+            <Menu.Divider />
+            <Menu.Label>Postęp</Menu.Label>
+            {statuses.map((status) => (
+              <Menu.Item
+                key={status}
+                rightSection={filter === status && <Check size={15} />}
+                onClick={() => setFilter(status)}
+              >
+                {status}
               </Menu.Item>
             ))}
           </Menu.Dropdown>
         </Menu>
         <button
           className="minor square"
-          title={open ? 'Zwiń wszystko' : 'Rozwiń wszystko'}
           aria-label={open ? 'Zwiń wszystko' : 'Rozwiń wszystko'}
-          onClick={() => setExpanded(open ? [] : displayed.map((c) => c.i))}
+          title={open ? 'Zwiń wszystko' : 'Rozwiń wszystko'}
+          onClick={() => setExpanded(open ? [] : branches.map((entry) => entry.key))}
         >
           {open ? <ChevronsDownUp size={17} /> : <ChevronsUpDown size={17} />}
         </button>
       </div>
-      {!displayed.length && <p className="empty">Brak tematów dla tego filtra.</p>}
-      {displayed.map(({ title, i, part, topics, rows }, idx) => {
-        const isOpen = expanded.includes(i)
-        const num = topics.filter((t) => state.done[t.url]).length
-        const isNext = topics.includes(next)
-        const complete = num === topics.length
-        const badge = doc.id === 'postgresql' ? title.match(/^([0-9A-Z]+)\. /)?.[1] || '•' : i + 1
-        return (
-          <React.Fragment key={i}>
-            {part && part !== displayed[idx - 1]?.part && (
-              <div className="section-title">{part.replace(/^([IVX]+)\. /, 'Część $1 · ')}</div>
-            )}
-            <section className={'chapter ' + (isOpen ? 'expanded ' : '') + (isNext ? 'current' : '')}>
-              <div className="chapter-head">
-                <button
-                  className={'chapter-check ' + (complete ? 'complete' : '')}
-                  title={
-                    complete ? 'Cofnij ukończenie rozdziału' : 'Oznacz cały rozdział jako ukończony'
-                  }
-                  onClick={() => {
-                    const done = { ...state.done }
-                    topics.forEach((t) => (done[t.url] = !complete))
-                    patch({ done })
-                  }}
-                >
-                  {complete ? <Check size={18} /> : badge}
-                </button>
-                <button
-                  className="chapter-toggle"
-                  aria-expanded={isOpen}
-                  onClick={() =>
-                    setExpanded(isOpen ? expanded.filter((v) => v !== i) : [...expanded, i])
-                  }
-                >
-                  <strong>{doc.id === 'postgresql' ? title.replace(/^[0-9A-Z]+\. /, '') : title}</strong>
-                  <span className="space" />
-                  <span className="fraction">
-                    {num} / {topics.length}
-                  </span>
-                  <ChevronDown size={18} className={isOpen ? 'rotate' : ''} />
-                </button>
-              </div>
-              {isOpen && (
-                <div className="rows">
-                  {rows.map((t) => {
-                    const checked = !!state.done[t.url]
-                    const number = t.title.match(/^[\dA-Z]+(?:\.\d+)+\./)?.[0]
-                    return (
-                      <div
-                        key={t.url}
-                        className={'topic ' + (checked ? 'checked ' : '') + (t === next ? 'next' : '')}
-                      >
-                        <button
-                          className="check"
-                          role="checkbox"
-                          aria-label={'Ukończono ' + t.title}
-                          aria-checked={checked}
-                          onClick={() => patch({ done: { ...state.done, [t.url]: !checked } })}
-                        >
-                          {checked && <Check size={14} />}
-                        </button>
-                        <button className="topic-link" onClick={() => read(t)}>
-                          {number && <span className="number">{number.slice(0, -1)}</span>}
-                          <span>{t.title.slice(number?.length || 0).trim()}</span>
-                          <div className="space" />
-                          {t === next && <b className="now">{active ? 'W trakcie' : 'Zacznij tutaj'}</b>}
-                        </button>
-                        <Mark
-                          label={state.saved[t.url] ? 'Usuń zakładkę' : 'Dodaj zakładkę'}
-                          active={state.saved[t.url]}
-                          toggle={() => toggleSaved(t)}
-                        />
-                        <button className="icon" title="Czytaj temat" onClick={() => read(t)}>
-                          <ChevronRight size={17} />
-                        </button>
-                      </div>
-                    )
-                  })}
-                </div>
-              )}
-            </section>
-          </React.Fragment>
-        )
-      })}
+      {!displayed.length && <p className="empty">Brak tematów dla wybranych filtrów.</p>}
+      <div className="roadmap-tree">{displayed.map((entry) => render(entry))}</div>
     </>
   )
 }
@@ -293,13 +403,9 @@ function App() {
   const [collapsed, collapse] = useState(false)
   const [expanded, setExpanded] = useState(() => {
     const current = s.docs.find((d) => d.url === s.active) || s.docs[0]
-    const latest = s.history.find((h) => h.doc === current.url && !s.done[h.url])
-    const match = current.chapters.findIndex((c) =>
-      c.topics.some((t) => (latest ? t.url === latest.url : !s.done[t.url])),
-    )
-    return [Math.max(0, match)]
+    return expandTo(resumeEntry(current, s, indexTree(current, s.hidden).entries))
   })
-  const [filter, setFilter] = useState('Wszystkie')
+  const [filter, setFilter] = useState(statuses[0])
   const [topic, select] = useState(null)
   const [auth, setAuth] = useState(null)
   const [waiting, wait] = useState(false)
@@ -364,12 +470,8 @@ function App() {
     patch({ active: d.url, ...changes })
     select(null)
     show('')
-    setFilter('Wszystkie')
-    const recent = s.history.find((h) => h.doc === d.url && !s.done[h.url])
-    const first = d.chapters.findIndex((c) =>
-      c.topics.some((t) => (recent ? t.url === recent.url : !s.done[t.url])),
-    )
-    setExpanded([Math.max(0, first)])
+    setFilter(statuses[0])
+    setExpanded(expandTo(resumeEntry(d, s, indexTree(d, s.hidden).entries)))
     scroll.current.scrollTop = 0
     position.current = 0
   }
@@ -397,17 +499,18 @@ function App() {
   }
   const read = (t, d = doc) => {
     if (!topic) position.current = scroll.current.scrollTop
+    const path = expandTo(indexTree(d).entries.find((entry) => entry.node.url === t.url))
+    setExpanded((prev) => (d.url === doc.url ? [...new Set([...prev, ...path])] : path))
     if (d.url !== doc.url) {
-      setExpanded([d.chapters.findIndex((c) => c.topics.includes(t))])
       position.current = 0
-      setFilter('Wszystkie')
+      setFilter(statuses[0])
     }
     patch((prev) => ({
       active: d.url,
-      history: [{ doc: d.url, url: t.url }, ...prev.history.filter((x) => x.url !== t.url)].slice(
-        0,
-        100,
-      ),
+      history: [
+        { doc: d.url, url: t.url },
+        ...prev.history.filter((x) => x.url !== t.url || x.doc !== d.url),
+      ].slice(0, 100),
     }))
     select(t)
     show('')
@@ -417,17 +520,22 @@ function App() {
     select(null)
     requestAnimationFrame(() => (scroll.current.scrollTop = position.current))
   }
-  const toggleSaved = (t) => patch({ saved: { ...s.saved, [t.url]: !s.saved[t.url] } })
+  const toggleSaved = (t) =>
+    patch((prev) => ({
+      saved: { ...prev.saved, [topicKey(doc, t.url)]: !topicValue(doc, prev.saved, t.url) },
+    }))
   const external = (url) =>
     api ? api.external(url).catch((e) => warn(e.message)) : window.open(url, '_blank', 'noopener')
-  const library = s.docs.flatMap((d) => flat(d).map((t) => ({ t, d })))
+  const library = s.docs.flatMap((d) =>
+    studyTopics(d, s.showHidden[d.url] ? {} : s.hidden).map((t) => ({ t, d })),
+  )
   const matches =
     modal === 'Historia'
       ? s.history
           .map((h) => library.find(({ t, d }) => t.url === h.url && d.url === h.doc))
           .filter(Boolean)
       : modal === 'Zakładki'
-        ? library.filter(({ t }) => s.saved[t.url])
+        ? library.filter(({ t, d }) => topicValue(d, s.saved, t.url))
         : modal === 'Szukaj'
           ? library
               .filter(({ t, d }) =>
@@ -474,7 +582,10 @@ function App() {
               className={doc.url === d.url ? 'selected' : ''}
             >
               <Logo doc={d} />
-              <span>{d.id === 'apache' ? 'Apache HTTP' : d.name}</span>
+              <span className="doc-name" title={d.name}>
+                {d.id === 'apache' ? 'Apache HTTP' : d.id === 'python-library' ? 'Python' : d.name}
+                {d.id === 'python-library' && <span className="doc-subtitle">Library Reference</span>}
+              </span>
               {d.version && <small>{d.version}</small>}
             </button>
           ))}
@@ -566,7 +677,7 @@ function App() {
           <div className="content">
             {topic ? (
               <Reader
-                key={topic.url}
+                key={topicKey(doc, topic.url)}
                 {...{
                   doc,
                   topic,
@@ -584,7 +695,11 @@ function App() {
                 }}
                 sample={sample(topic)}
                 bookmark={
-                  <Mark active={s.saved[topic.url]} label="Zakładka" toggle={() => toggleSaved(topic)} />
+                  <Mark
+                    active={topicValue(doc, s.saved, topic.url)}
+                    label="Zakładka"
+                    toggle={() => toggleSaved(topic)}
+                  />
                 }
               />
             ) : (

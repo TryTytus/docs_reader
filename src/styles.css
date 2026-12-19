@@ -855,3 +855,85 @@ code {
 .subtopics button:hover {
   color: var(--green);
 }
+
+.docs .doc-name {
+  line-height: 1.15;
+}
+.docs .doc-subtitle {
+  display: block;
+  margin-top: 3px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.tree-branch .chapter-head {
+  min-height: 52px;
+  padding: 0 10px 0 16px;
+  gap: 7px;
+}
+.tree-branch .chapter-toggle {
+  min-height: 48px;
+  min-width: 0;
+  padding: 8px 3px;
+  gap: 8px;
+}
+.tree-branch .chapter-toggle strong,
+.tree-leaf .topic-link {
+  overflow-wrap: anywhere;
+}
+.tree-branch .chapter-toggle strong {
+  font-size: 14px;
+}
+.closed-branch {
+  transform: rotate(-90deg);
+}
+.tree-children {
+  padding: 4px 0 4px 10px;
+}
+.tree-children[data-deep='true'] {
+  padding-left: 0;
+}
+.tree-children > .tree-branch {
+  margin: 3px 0;
+  border: 0;
+  border-radius: 0;
+  border-left: 1px solid var(--line);
+  box-shadow: none;
+}
+.tree-children > .tree-branch .chapter-head {
+  min-height: 42px;
+}
+.tree-children > .tree-branch .chapter-toggle {
+  min-height: 40px;
+}
+.tree-leaf .topic-link {
+  min-width: 0;
+}
+.tree-leaf,
+.tree-leaf .topic-link {
+  min-height: 41px;
+}
+.tree-branch .fraction,
+.tree-leaf .fraction {
+  min-width: 46px;
+  text-align: right;
+}
+.is-hidden > .chapter-head,
+.tree-leaf.is-hidden {
+  background: #f4f6f7;
+  color: var(--muted);
+}
+.check.complete {
+  background: var(--green);
+  color: white;
+  border-color: var(--green);
+}
+.check[aria-checked='mixed'] {
+  color: var(--green);
+  border-color: #47aa96;
+}
+.reader-title {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}

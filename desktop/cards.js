@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { join } from 'node:path'
-import { readPage } from './adapters.js'
+import { childSections, readPage } from './adapters.js'
 
 export function splitText(text, limit = 6500) {
   const chunks = []
@@ -70,7 +70,10 @@ export function library(cache, ai, fetchPage = readPage) {
     }
   }
   function page({ id, topic, revision }) {
-    return remember(['page', id, topic.url, topic.intro, revision], () => fetchPage(id, topic))
+    const key = ['page', id, topic.url, topic.intro, revision]
+    const sections = childSections(topic)
+    if (sections.length || id === 'php') key.push(sections)
+    return remember(key, () => fetchPage(id, topic))
   }
   async function source(query) {
     return (await page(query)).text
@@ -84,6 +87,8 @@ export function library(cache, ai, fetchPage = readPage) {
       if (children.length) return { children }
     }
     const key = ['cards-v1', query.id, topic.url, revision, limit, index]
+    const sections = childSections(topic)
+    if (sections.length) key.push(sections)
     return remember(key, async () => {
       if (!(await ai.account())) return null
       const parts = splitText(await source(query))
