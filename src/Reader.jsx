@@ -60,7 +60,8 @@ export function Reader({
   bookmark,
   sample,
 }) {
-  const [original, view] = useState(false)
+  const book = doc.id === 'book'
+  const [original, view] = useState(book)
   const [retry, again] = useState(0)
   const [result, set] = useState()
   const [error, warn] = useState('')
@@ -156,8 +157,8 @@ export function Reader({
       </div>
       <div className="tools">
         <button className={!original ? 'active' : ''} onClick={() => view(false)}>
-          <Layers3 size={16} />
-          Karty
+          {book ? <Sparkles size={16} /> : <Layers3 size={16} />}
+          {book ? 'Kompresuj informacje' : 'Karty'}
         </button>
         <button className={original ? 'active' : ''} onClick={() => view(true)}>
           <FileText size={16} />
@@ -169,6 +170,12 @@ export function Reader({
           <Settings2 size={17} />
         </button>
       </div>
+      {book && original && (
+        <p className="book-note">
+          Po kliknięciu „Kompresuj informacje” ChatGPT opracuje tekst po polsku, fragment po fragmencie.
+          Cel to około ⅛ długości oryginału, z zachowaniem kluczowych faktów i zależności.
+        </p>
+      )}
       {error ? (
         <div className="empty">
           <p>{error}</p>
@@ -179,7 +186,9 @@ export function Reader({
       ) : result === undefined ? (
         <div className="empty">
           <Loader size="sm" />
-          <p>{original ? 'Pobieranie tekstu…' : 'Przygotowywanie kart…'}</p>
+          <p>
+            {original ? 'Pobieranie tekstu…' : book ? 'Kompresowanie tekstu…' : 'Przygotowywanie kart…'}
+          </p>
         </div>
       ) : original ? (
         <pre className="source">{typeof result === 'string' ? result : ''}</pre>

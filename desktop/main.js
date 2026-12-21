@@ -1,3 +1,4 @@
+import { bookshelf } from './books.js'
 import { app, BrowserWindow, ipcMain, shell, session } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -56,7 +57,18 @@ app.whenReady().then(() => {
     ? join(process.resourcesPath, process.platform === 'win32' ? 'codex.exe' : 'codex')
     : executable(app.getAppPath())
   ai = new Codex(binary, join(dir, 'ai'), (success) => notify('loginResult', success))
-  const lib = library(join(dir, 'cache'), ai)
+  const folder = join(
+    app.isPackaged ? join(app.getPath('documents'), 'Docpath') : app.getAppPath(),
+    'books',
+  )
+  const books = bookshelf(folder, join(dir, 'books'))
+  handle('books', books.list)
+  handle('openBooks', async () => {
+    await books.list()
+    const error = await shell.openPath(folder)
+    if (error) throw Error(error)
+  })
+  const lib = library(join(dir, 'cache'), ai, undefined, books)
   handle('account', () => ai.account())
   handle('login', async () => shell.openExternal(await ai.login()))
   handle('cancelLogin', () => ai.cancelLogin())

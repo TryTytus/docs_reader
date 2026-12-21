@@ -1,6 +1,8 @@
 const { contextBridge, ipcRenderer } = require('electron')
 const bridge = { mac: process.platform === 'darwin' }
 for (const key of [
+  'books',
+  'openBooks',
   'account',
   'login',
   'cancelLogin',
