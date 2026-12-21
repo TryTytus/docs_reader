@@ -937,3 +937,25 @@ code {
   justify-content: space-between;
   gap: 12px;
 }
+.book-label {
+  margin-top: 16px;
+  padding-bottom: 5px;
+}
+.pages,
+.book-note,
+.book-status {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.pages {
+  margin-left: 12px;
+  white-space: nowrap;
+}
+.book-note {
+  margin: 0 0 16px;
+}
+.book-status {
+  padding: 6px 12px;
+  overflow-wrap: anywhere;
+}

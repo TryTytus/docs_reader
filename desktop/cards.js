@@ -42,7 +42,7 @@ export function validate(cards, limit) {
   return cards
 }
 
-export function library(cache, ai, fetchPage = readPage) {
+export function library(cache, ai, fetchPage = readPage, books) {
   const pending = new Map()
   async function remember(key, fn) {
     const file = join(cache, createHash('sha256').update(JSON.stringify(key)).digest('hex') + '.json')
@@ -76,6 +76,7 @@ export function library(cache, ai, fetchPage = readPage) {
     return remember(key, () => fetchPage(id, topic))
   }
   async function source(query) {
+    if (query.id === 'book') return books.source(query)
     return (await page(query)).text
   }
   async function cards(query) {
@@ -86,12 +87,13 @@ export function library(cache, ai, fetchPage = readPage) {
       const { children } = await page(query)
       if (children.length) return { children }
     }
-    const key = ['cards-v1', query.id, topic.url, revision, limit, index]
+    const book = query.id === 'book'
+    const key = [book ? 'compress-v1' : 'cards-v1', query.id, topic.url, revision, limit, index]
     const sections = childSections(topic)
     if (sections.length) key.push(sections)
     return remember(key, async () => {
       if (!(await ai.account())) return null
-      const parts = splitText(await source(query))
+      const parts = splitText(await source(query), book ? 24000 : 6500)
       if (index >= parts.length) throw Error('Nie znaleziono fragmentu.')
       const data = {
         title: topic.title,
@@ -100,6 +102,7 @@ export function library(cache, ai, fetchPage = readPage) {
         total: parts.length,
         text: parts[index],
       }
+      if (book) data.targetWords = Math.max(1, Math.round(data.text.trim().split(/\s+/u).length / 8))
       const result = validate(await ai.generate(data), limit)
       return { cards: result, total: parts.length }
     })

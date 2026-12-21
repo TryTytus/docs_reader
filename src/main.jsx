@@ -26,6 +26,7 @@ import {
   Eye,
   EyeOff,
   Minus,
+  FolderOpen,
   Flame,
   LibraryBig,
   ListFilter,
@@ -123,7 +124,7 @@ function persist(s) {
   )
 }
 function Logo({ doc, size = 21 }) {
-  return doc.id === 'custom' ? (
+  return doc.id === 'custom' || doc.id === 'book' ? (
     <BookOpen size={size} />
   ) : (
     <img
@@ -304,6 +305,12 @@ function Roadmap({ doc, state, patch, read, toggleSaved, filter, setFilter, expa
         {completion}
         <button className="topic-link" onClick={() => read(node)}>
           {name}
+          {node.first && (
+            <small className="pages">
+              s. {node.first}
+              {node.end !== node.first && '–' + node.end}
+            </small>
+          )}
         </button>
         <span className="fraction" aria-label={'Ukończono ' + formatProgress(value)}>
           {formatProgress(value)}
@@ -414,7 +421,37 @@ function App() {
   const [day, today] = useState(localDay)
   const scroll = useRef(null)
   const position = useRef(0)
-  const doc = s.docs.find((d) => d.url === s.active) || s.docs[0]
+  const [files, setFiles] = useState([])
+  const books = files.flatMap((file) => (file.doc ? [file.doc] : []))
+  const sources = [...s.docs, ...books]
+  const doc = sources.find((d) => d.url === s.active) || s.docs[0]
+  useEffect(() => {
+    if (!api?.books) return
+    let cancelled = false,
+      timer,
+      previous
+    async function refresh() {
+      try {
+        const list = await api.books()
+        const serialized = JSON.stringify(list)
+        if (!cancelled && serialized !== previous) {
+          previous = serialized
+          setFiles(list)
+        }
+      } catch (e) {
+        if (!cancelled) warn(e.message)
+      }
+      if (!cancelled) timer = setTimeout(refresh, 2500)
+    }
+    refresh()
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
+  }, [])
+  useEffect(() => {
+    if (topic?.url.startsWith('book:') && !topic.url.startsWith(doc.url + '/')) select(null)
+  }, [doc.url])
   const patch = (changes) =>
     set((prev) => ({ ...prev, ...(typeof changes === 'function' ? changes(prev) : changes) }))
   useEffect(() => {
@@ -526,7 +563,7 @@ function App() {
     }))
   const external = (url) =>
     api ? api.external(url).catch((e) => warn(e.message)) : window.open(url, '_blank', 'noopener')
-  const library = s.docs.flatMap((d) =>
+  const library = sources.flatMap((d) =>
     studyTopics(d, s.showHidden[d.url] ? {} : s.hidden).map((t) => ({ t, d })),
   )
   const matches =
@@ -593,6 +630,37 @@ function App() {
             <Plus />
             Dodaj dokumentację
           </button>
+          {api?.books && (
+            <>
+              <div className="label book-label">Książki</div>
+              {files.map(({ name, doc: book, error }) =>
+                book ? (
+                  <button
+                    key={book.url}
+                    className={doc.url === book.url ? 'selected' : ''}
+                    onClick={() => change(book)}
+                  >
+                    <BookOpen />
+                    <span title={name}>{book.name}</span>
+                    <small>PDF</small>
+                  </button>
+                ) : (
+                  <div key={name} className="book-status" title={error || name}>
+                    {error ? 'Błąd importu' : 'Importowanie'} · {name}
+                    {error && <div>{error}</div>}
+                  </div>
+                ),
+              )}
+              <button
+                className="add"
+                onClick={() => api.openBooks().catch((e) => warn(e.message))}
+                title="Skopiuj pliki PDF do folderu books"
+              >
+                <FolderOpen />
+                Otwórz folder books
+              </button>
+            </>
+          )}
         </nav>
         <div className="space" />
         <button className="goal" onClick={() => show('Cel dzienny')}>
@@ -642,40 +710,48 @@ function App() {
             </>
           )}
           <span className="space" />
-          <button className="external" onClick={() => external(topic?.url || doc.url)}>
-            Dokumentacja <ArrowUpRight size={16} />
-          </button>
-          <Menu position="bottom-end" shadow="sm">
-            <Menu.Target>
-              <button className="icon" aria-label="Opcje dokumentacji">
-                <Ellipsis size={19} />
+          {doc.id === 'book' ? (
+            <button className="external" onClick={() => api.openBooks().catch((e) => warn(e.message))}>
+              Folder books <FolderOpen size={16} />
+            </button>
+          ) : (
+            <>
+              <button className="external" onClick={() => external(topic?.url || doc.url)}>
+                Dokumentacja <ArrowUpRight size={16} />
               </button>
-            </Menu.Target>
-            <Menu.Dropdown>
-              <Menu.Item
-                disabled={!!busy}
-                leftSection={<RefreshCw size={15} />}
-                onClick={() => load(doc)}
-              >
-                Odśwież spis treści
-              </Menu.Item>
-              <Menu.Item leftSection={<Settings size={15} />} onClick={() => show('Ustawienia')}>
-                Ustawienia kart
-              </Menu.Item>
-              <Menu.Item
-                disabled={s.docs.length === 1}
-                color="red"
-                leftSection={<Trash2 size={15} />}
-                onClick={() => show('Usuń dokumentację')}
-              >
-                Usuń z biblioteki
-              </Menu.Item>
-            </Menu.Dropdown>
-          </Menu>
+              <Menu position="bottom-end" shadow="sm">
+                <Menu.Target>
+                  <button className="icon" aria-label="Opcje dokumentacji">
+                    <Ellipsis size={19} />
+                  </button>
+                </Menu.Target>
+                <Menu.Dropdown>
+                  <Menu.Item
+                    disabled={!!busy}
+                    leftSection={<RefreshCw size={15} />}
+                    onClick={() => load(doc)}
+                  >
+                    Odśwież spis treści
+                  </Menu.Item>
+                  <Menu.Item leftSection={<Settings size={15} />} onClick={() => show('Ustawienia')}>
+                    Ustawienia kart
+                  </Menu.Item>
+                  <Menu.Item
+                    disabled={s.docs.length === 1}
+                    color="red"
+                    leftSection={<Trash2 size={15} />}
+                    onClick={() => show('Usuń dokumentację')}
+                  >
+                    Usuń z biblioteki
+                  </Menu.Item>
+                </Menu.Dropdown>
+              </Menu>
+            </>
+          )}
         </header>
         <div className="scroll" ref={scroll}>
           <div className="content">
-            {topic ? (
+            {topic && (doc.id === 'book' || !topic.url.startsWith('book:')) ? (
               <Reader
                 key={topicKey(doc, topic.url)}
                 {...{

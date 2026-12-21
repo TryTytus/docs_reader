@@ -4,3 +4,6 @@ release
 .check
 .DS_Store
 *.log
+
+/books/*
+!/books/.gitkeep
